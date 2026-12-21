@@ -377,6 +377,7 @@ export async function initWrite(ORG) {
     const albOn = document.getElementById("albOn");
     const albTg = document.getElementById("albTg");
     const albCat = document.getElementById("albCat");
+    const albDate = document.getElementById("albDate");
     const albHint = document.getElementById("albHint");
     const albSub = document.getElementById("albSub");
     const submitBtn = document.getElementById("submitBtn");
@@ -384,6 +385,7 @@ export async function initWrite(ORG) {
     let editPost = null;            // 고치는 글 (수정 모드에서 채워집니다)
     let linked = null;              // 이미 이어진 앨범 { key, cat, org, title, paths:Set, count }
     let albCatTouched = false;      // 앨범 분류를 손수 골랐는가
+    let albDateTouched = false;     // 앨범 날짜를 손수 고쳤는가 (아니면 캘린더 날짜를 따라갑니다)
     const lesc = (s) => String(s == null ? "" : s)
       .replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     const dayKey = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") +
@@ -416,6 +418,12 @@ export async function initWrite(ORG) {
       return guessDay() || (editPost && String(editPost.created_at || "").slice(0, 10)) || dayKey(new Date());
     }
 
+    /** 앨범 날짜 — 손수 고친 날짜 → (캘린더 날짜 → 글에 적힌 날짜 → 글 올린 날) */
+    function albumDay() {
+      if (albDate && albDateTouched && isDay(albDate.value)) return albDate.value;
+      return eventDay();
+    }
+
     function paintCal() {
       if (!calOn) return;
       paintToggle(calTg, calOn, "calRow");
@@ -439,9 +447,10 @@ export async function initWrite(ORG) {
         calOn.checked = !calOn.checked;
         if (calOn.checked && !isDay(calDate.value)) calDate.value = guessDay() || dayKey(new Date());
         paintCal();
+        paintAlbum();                      // 앨범 날짜도 캘린더 날짜를 따라갑니다
         if (calOn.checked) setTimeout(() => calDate.focus(), 0);
       });
-      [calDate, calTime].forEach(el => el.addEventListener("input", paintCal));
+      [calDate, calTime].forEach(el => el.addEventListener("input", () => { paintCal(); paintAlbum(); }));
       // 달력에서 날짜를 눌러 오셨으면 그 날로 켜 둡니다
       const d0 = new URLSearchParams(location.search).get("date") || "";
       if (!editId && isDay(d0)) { calOn.checked = true; calDate.value = d0; }
@@ -479,10 +488,11 @@ export async function initWrite(ORG) {
       const want = albCatTouched ? albCat.value : defaultGcat();
       albCat.innerHTML = list.map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
       albCat.value = list.some(c => c[0] === want) ? want : "daily";
-      // 이미 이어진 앨범이면 갈래는 그 앨범 것을 따릅니다
-      albCat.style.display = linked ? "none" : "";
-      const pt = document.querySelector("#albRow .lp-pt");
-      if (pt) pt.style.display = linked ? "none" : "";
+      // 이미 이어진 앨범이면 날짜·갈래는 그 앨범 것을 따릅니다
+      const fl = document.getElementById("albFields"), cl = document.getElementById("albCatLine");
+      if (fl) fl.style.display = linked ? "none" : "";
+      if (cl) cl.style.display = linked ? "none" : "";
+      if (albDate && (!albDateTouched || !isDay(albDate.value))) { albDate.value = eventDay(); albDateTouched = false; }
       const n = freshImgs();
       const on = albOn.checked;
       if (linked) {
@@ -497,7 +507,8 @@ export async function initWrite(ORG) {
           ? `사진 ${n}장으로 앨범을 만듭니다`
           : "글 제목으로 갤러리 앨범을 만들어 사진을 넣습니다";
         albHint.innerHTML = n
-          ? `등록하면 「<b>${lesc(albumTitle() || "글 제목")}</b>」 앨범을 갤러리에 만들어 사진 <b>${n}장</b>을 넣고, 이 글과 서로 잇습니다.`
+          ? `등록하면 <b>${dotDay(albumDay())}</b> 날짜로 「<b>${lesc(albumTitle() || "글 제목")}</b>」 앨범을 갤러리에 만들어 사진 <b>${n}장</b>을 넣고, 이 글과 서로 잇습니다.` +
+            (albDateTouched ? "" : " 앨범 날짜는 따로 고치지 않으면 캘린더 날짜(없으면 제목의 날짜)를 따라갑니다.")
           : "위 「파일 첨부」에 사진을 붙여 주세요. 등록하면 글 제목과 같은 이름의 앨범에 들어갑니다.";
       }
       // 「사진을 붙여 주세요」 안내는 사진을 붙이거나 앨범을 끄면 거둡니다
@@ -513,6 +524,7 @@ export async function initWrite(ORG) {
     if (albOn) {
       albTg.addEventListener("click", () => { albOn.checked = !albOn.checked; paintAlbum(); });
       albCat.addEventListener("change", () => { albCatTouched = true; });
+      if (albDate) albDate.addEventListener("input", () => { albDateTouched = isDay(albDate.value); paintAlbum(); });
       document.getElementById("title").addEventListener("input", paintAlbum);
       catPick.addEventListener("click", () => setTimeout(paintAlbum, 0));        // 게시판을 바꾸면 갈래도 다시 어림
       document.querySelectorAll("#orgTabs a").forEach(a => a.addEventListener("click", () => setTimeout(paintAlbum, 0)));
@@ -545,7 +557,7 @@ export async function initWrite(ORG) {
       const gOrg = org === "YB" ? "YB" : "OB";
       const isAdm = !!(profile && profile.is_admin);
       const who = { owner_name: (isAdm || anon) ? "" : (profile.name || ""), owner_admin: isAdm && !anon };
-      const day = eventDay();
+      const day = albumDay();
       let key = linked ? linked.key : "";
       const gcat = linked ? linked.cat : (albCat.value || "daily");
       if (!key) {
