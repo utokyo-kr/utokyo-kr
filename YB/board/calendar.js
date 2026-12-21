@@ -7,7 +7,9 @@
 //     「2026-03-15」 같은 날짜가 있으면 그날 일정으로 얹습니다.
 //   · 글 하나는 하루만 차지합니다. 제목에 적힌 날을 가장 먼저 보되,
 //     경조사는 상 당한 날(가장 이른 날)로 잡습니다.
-//   · 따로 적어 넣는 곳은 없습니다. 글만 올리면 알아서 실립니다.
+//   · 글만 올리면 알아서 실립니다.
+//   · 글쓰기·수정 화면의 「📅 캘린더에 올리기」로 날짜를 손수 고르면
+//     (posts.cal_date) 지난 날짜든 어느 게시판 글이든 그날에 그대로 실립니다.
 //
 //   쓰는 법:  initCalendar("#calBox",  { mode: "mini", upcoming: false });
 //             initCalendar("#calMini", { mode: "mini", link: "#join" });
@@ -166,18 +168,65 @@ export function findDates(title, body, base, opts) {
   return out.slice(0, 1);
 }
 
+/**
+ * 글쓴이가 손으로 고른 달력 날짜 (posts.cal_date)가 있는 글.
+ * 글쓰기 · 글 수정 화면의 「📅 캘린더에 올리기」 로 정합니다.
+ * 지난 날짜든, 오래전에 올린 글이든, 어느 게시판 글이든 그날에 그대로 싣습니다.
+ * (auth/post_calendar_date.sql 을 돌리기 전이면 조용히 빈 목록을 돌려줍니다)
+ */
+async function loadPinned() {
+  try {
+    const { data, error } = await sb.from("posts")
+      .select("id,title,category,content,created_at,org,cal_date,cal_time")
+      .in("org", ["YB", "OB"]).not("cal_date", "is", null)
+      .order("cal_date", { ascending: false }).limit(500);
+    return error || !data ? [] : data;
+  } catch (e) { return []; }
+}
+
+/** 손으로 고른 날짜 한 건을 일정으로 */
+function pinnedEvent(p) {
+  const m = String(p.cal_date || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return null;
+  const date = new Date(+m[1], +m[2] - 1, +m[3]);
+  const k = key(date);
+  // 글 속에 그날을 적은 줄이 있으면 함께 보여 드립니다
+  let line = "", time = String(p.cal_time || "").slice(0, 5);
+  try {
+    const h = findDates(p.title, p.content, new Date(p.created_at || Date.now()),
+                        { earliest: p.category === "condolence" })[0];
+    if (h && h.key === k) { line = h.line; if (!time) time = h.time; }
+  } catch (e) {}
+  return { key: k, date, time, title: p.title, cat: p.category, id: p.id,
+           org: p.org || "YB", line, pinned: true };
+}
+
 /** 게시판 글을 읽어 일정 목록을 만듭니다 */
 export async function loadEvents() {
   const since = new Date(Date.now() - 400 * 864e5).toISOString();
-  const { data, error } = await sb.from("posts")
-    .select("id,title,category,content,created_at,org")
-    .in("org", ["YB", "OB"]).gte("created_at", since)
-    .order("created_at", { ascending: false }).limit(400);
-  if (error || !data) return { events: [], error };
+  const [{ data, error }, pinned] = await Promise.all([
+    sb.from("posts")
+      .select("id,title,category,content,created_at,org")
+      .in("org", ["YB", "OB"]).gte("created_at", since)
+      .order("created_at", { ascending: false }).limit(400),
+    loadPinned(),
+  ]);
 
   const lo = Date.now() - 400 * 864e5, hi = Date.now() + 730 * 864e5;
   const events = [];
-  data.forEach((p) => {
+  // ① 손으로 고른 날 — 기간은 따지지 않습니다.
+  //    다만 총동문회 글은 예전처럼 함께 참여하는 갈래(포럼·멘토멘티·총회 공지)만 가져옵니다.
+  const done = new Set();
+  pinned.forEach((p) => {
+    if ((p.org || "YB") !== "YB" && OB_SHARED.indexOf(p.category) === -1) return;
+    const ev = pinnedEvent(p);
+    if (!ev) return;
+    done.add(String(p.id));
+    events.push(ev);
+  });
+  // ② 나머지 글 — 제목·본문에서 날짜를 스스로 찾습니다
+  (error || !data ? [] : data).forEach((p) => {
+    if (done.has(String(p.id))) return;           // 이미 고른 날에 실린 글
     // 학생회 글은 우리 모임 갈래만, 총동문회 글은 함께 참여하는 갈래만
     const mine = (p.org || "YB") === "YB";
     if (mine) {
@@ -208,7 +257,7 @@ export async function loadEvents() {
 
   events.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) ||
                         (a.time < b.time ? -1 : 1));
-  return { events, error: null };
+  return { events, error: error || null };
 }
 
 /** 날짜별로 묶기 */

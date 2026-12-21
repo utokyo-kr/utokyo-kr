@@ -3,6 +3,7 @@
 import { sb, currentUser, myProfile, noteActivity, fixEnter } from "/YB/auth/auth.js";
 import { applyNav } from "/YB/board/nav.js?v=335";
 import { boardInfo, tagInfo } from "/YB/board/board-info.js?v=335";
+import { findDates } from "/YB/board/calendar.js?v=340";
 
 export async function initWrite(ORG) {
   const HOME = ORG === "YB" ? "/YB" : "/OB";
@@ -267,6 +268,7 @@ export async function initWrite(ORG) {
         if (b.dataset.k === "old") files.splice(i, 1); else picked.splice(i, 1);
         drawFiles();
       }));
+      try { paintAlbum(); } catch (e) {}
     }
     function addFiles(list) {
       for (const f of list) {
@@ -351,7 +353,231 @@ export async function initWrite(ORG) {
         out.push({ name: f.name, path, size: f.size, type: f.type || "" });
       }
       picked = [];
+      files = out.slice();       // 올라간 것은 목록에 남깁니다 (저장이 실패해도 다시 올리지 않도록)
       return out;
+    }
+
+    /* ── 📅 캘린더 · 📷 앨범 연동 ─────────────────────────────────
+       글쓰기·수정 화면 아래 두 단추로 켜고 끕니다.
+       · 📅 캘린더 : 고른 날에 이 글이 달력에 실립니다 (posts.cal_date).
+                    지난 날짜도 되고, 어느 게시판 글이든 됩니다.
+                    끄면 예전처럼 달력이 제목·본문의 날짜를 스스로 읽습니다.
+       · 📷 앨범   : 켜고 등록하면
+                    ① 글을 저장하고  ② 글 제목과 같은 이름의 앨범을 갤러리에 만들고
+                    ③ 붙인 사진을 그 앨범에 넣고  ④ 글과 앨범을 서로 잇습니다.
+                    이미 이어진 글이면 앨범에 아직 없는 사진만 더합니다.
+                    사진은 다시 올리지 않고 글에 붙은 파일을 그대로 가리킵니다
+                    (글 화면의 「갤러리에 공유」와 같은 방식 — 빠르고 자리도 안 먹습니다). */
+    const calOn = document.getElementById("calOn");
+    const calTg = document.getElementById("calTg");
+    const calDate = document.getElementById("calDate");
+    const calTime = document.getElementById("calTime");
+    const calHint = document.getElementById("calHint");
+    const calSub = document.getElementById("calSub");
+    const albOn = document.getElementById("albOn");
+    const albTg = document.getElementById("albTg");
+    const albCat = document.getElementById("albCat");
+    const albHint = document.getElementById("albHint");
+    const albSub = document.getElementById("albSub");
+    const submitBtn = document.getElementById("submitBtn");
+    const submitLabel = submitBtn ? submitBtn.textContent : "등록하기";
+    let editPost = null;            // 고치는 글 (수정 모드에서 채워집니다)
+    let linked = null;              // 이미 이어진 앨범 { key, cat, org, title, paths:Set, count }
+    let albCatTouched = false;      // 앨범 분류를 손수 골랐는가
+    const lesc = (s) => String(s == null ? "" : s)
+      .replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const dayKey = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") +
+                          "-" + String(d.getDate()).padStart(2, "0");
+    const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || "");
+    const dotDay = (v) => String(v || "").replace(/-/g, ".");
+
+    /** 켜고 끄는 단추 모양을 숨은 체크칸에 맞춥니다 */
+    function paintToggle(tg, box, panelId) {
+      if (!tg) return;
+      tg.classList.toggle("on", box.checked);
+      tg.setAttribute("aria-pressed", box.checked ? "true" : "false");
+      const pn = document.getElementById(panelId);
+      if (pn) pn.hidden = !box.checked;
+    }
+
+    /** 글에 적힌 날짜 — 달력이 읽는 것과 같은 방식으로 */
+    function guessDay() {
+      try {
+        const base = editPost && editPost.created_at ? new Date(editPost.created_at) : new Date();
+        const h = findDates(document.getElementById("title").value,
+                            document.getElementById("content").value, base,
+                            { earliest: category === "condolence" })[0];
+        return h ? h.key : "";
+      } catch (e) { return ""; }
+    }
+    /** 이 글의 행사 날 — 고른 달력 날짜 → 글에 적힌 날짜 → 글 올린 날 */
+    function eventDay() {
+      if (calOn && calOn.checked && isDay(calDate.value)) return calDate.value;
+      return guessDay() || (editPost && String(editPost.created_at || "").slice(0, 10)) || dayKey(new Date());
+    }
+
+    function paintCal() {
+      if (!calOn) return;
+      paintToggle(calTg, calOn, "calRow");
+      const v = calDate.value;
+      if (calOn.checked && isDay(v)) {
+        const past = v < dayKey(new Date());
+        calSub.textContent = `${dotDay(v)}${calTime.value ? " " + calTime.value : ""} 일정으로 달력에 실립니다` +
+                             (past ? " (지난 날짜)" : "");
+        calHint.innerHTML = `<b>${dotDay(v)}${calTime.value ? " " + lesc(calTime.value) : ""}</b> 에 달력에 실립니다` +
+          (past ? " (지난 날짜도 그대로 실립니다)" : "") + " — 게시판 갈래와 상관없이 그날에 보입니다. 시각은 적지 않아도 됩니다.";
+      } else if (calOn.checked) {
+        calSub.textContent = "달력에 실을 날짜를 골라 주세요";
+        calHint.textContent = "달력에 실을 날짜를 골라 주세요. 지난 날짜도 됩니다.";
+      } else {
+        calSub.textContent = "행사 날에 달력에 띄웁니다 · 지난 날짜도 됩니다";
+        calHint.textContent = "";
+      }
+    }
+    if (calOn) {
+      calTg.addEventListener("click", () => {
+        calOn.checked = !calOn.checked;
+        if (calOn.checked && !isDay(calDate.value)) calDate.value = guessDay() || dayKey(new Date());
+        paintCal();
+        if (calOn.checked) setTimeout(() => calDate.focus(), 0);
+      });
+      [calDate, calTime].forEach(el => el.addEventListener("input", paintCal));
+      // 달력에서 날짜를 눌러 오셨으면 그 날로 켜 둡니다
+      const d0 = new URLSearchParams(location.search).get("date") || "";
+      if (!editId && isDay(d0)) { calOn.checked = true; calDate.value = d0; }
+      paintCal();
+    }
+
+    // 갤러리 갈래 — OB/gallery-lib.js · YB/gallery-lib.js 의 CATS 와 같게 둡니다
+    const GCATS = {
+      OB: [["assembly", "총회"], ["staff", "운영진"], ["club", "소모임"], ["faculty", "전공별모임"],
+           ["forum", "포럼·세미나"], ["old", "옛날사진"], ["daily", "일상"]],
+      YB: [["assembly", "총회"], ["event", "행사·소모임"], ["daily", "일상"], ["etc", "기타"]],
+    };
+    /** 게시판 갈래로 어림한 앨범 갈래 (고르개에서 바꿀 수 있습니다) */
+    function defaultGcat() {
+      const t = document.getElementById("title").value || "";
+      if (org === "YB") {
+        if (category === "notice") return /총회/.test(t) ? "assembly" : "event";
+        return ({ assembly: "assembly", event: "event", club: "event", history: "event" })[category] || "daily";
+      }
+      if (category === "notice") return /총회/.test(t) ? "assembly" : "staff";
+      return ({ assembly: "assembly", club: "club", major: "faculty", forum: "forum" })[category] || "daily";
+    }
+    const albumTitle = () => document.getElementById("title").value.trim().slice(0, 100);
+    /** 앨범에 아직 안 들어간 사진 수 (올라간 것 + 새로 고른 것) */
+    function freshImgs() {
+      const have = linked ? linked.paths : new Set();
+      return files.filter(f => isImg(f) && f.path && !have.has(f.path)).length +
+             picked.filter(isImg).length;
+    }
+    function paintAlbum() {
+      if (!albOn) return;
+      paintToggle(albTg, albOn, "albRow");
+      const gOrg = org === "YB" ? "YB" : "OB";
+      const list = GCATS[gOrg];
+      const want = albCatTouched ? albCat.value : defaultGcat();
+      albCat.innerHTML = list.map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
+      albCat.value = list.some(c => c[0] === want) ? want : "daily";
+      // 이미 이어진 앨범이면 갈래는 그 앨범 것을 따릅니다
+      albCat.style.display = linked ? "none" : "";
+      const pt = document.querySelector("#albRow .lp-pt");
+      if (pt) pt.style.display = linked ? "none" : "";
+      const n = freshImgs();
+      const on = albOn.checked;
+      if (linked) {
+        const href = `/${linked.org}/album.html?cat=${encodeURIComponent(linked.cat)}&id=${encodeURIComponent(linked.key)}`;
+        albSub.textContent = "이어진 앨범이 있습니다 ✓ — 새 사진은 그 앨범에 더해집니다";
+        albHint.innerHTML = `「<b>${lesc(linked.title)}</b>」 앨범과 이어져 있습니다 · ` +
+          `<a href="${href}" target="_blank" rel="noopener">앨범 보기 →</a><br>` +
+          (n ? `등록하면 새로 붙인 사진 <b>${n}장</b>을 그 앨범에 더합니다.`
+             : "이 글의 사진은 모두 앨범에 들어 있습니다. 사진을 더 붙이면 함께 들어갑니다.");
+      } else {
+        albSub.textContent = on && n
+          ? `사진 ${n}장으로 앨범을 만듭니다`
+          : "글 제목으로 갤러리 앨범을 만들어 사진을 넣습니다";
+        albHint.innerHTML = n
+          ? `등록하면 「<b>${lesc(albumTitle() || "글 제목")}</b>」 앨범을 갤러리에 만들어 사진 <b>${n}장</b>을 넣고, 이 글과 서로 잇습니다.`
+          : "위 「파일 첨부」에 사진을 붙여 주세요. 등록하면 글 제목과 같은 이름의 앨범에 들어갑니다.";
+      }
+      // 「사진을 붙여 주세요」 안내는 사진을 붙이거나 앨범을 끄면 거둡니다
+      const m0 = document.getElementById("msg");
+      if (m0 && m0.dataset.albErr && (n || !on)) { m0.className = "msg"; m0.textContent = ""; delete m0.dataset.albErr; }
+      // 등록 단추에도 무엇이 함께 일어나는지 적어 둡니다
+      if (submitBtn && !submitBtn.disabled) {
+        submitBtn.textContent = on && (linked ? n > 0 : true)
+          ? (linked ? "등록하고 앨범에 사진 더하기" : "등록하고 앨범 만들기")
+          : submitLabel;
+      }
+    }
+    if (albOn) {
+      albTg.addEventListener("click", () => { albOn.checked = !albOn.checked; paintAlbum(); });
+      albCat.addEventListener("change", () => { albCatTouched = true; });
+      document.getElementById("title").addEventListener("input", paintAlbum);
+      catPick.addEventListener("click", () => setTimeout(paintAlbum, 0));        // 게시판을 바꾸면 갈래도 다시 어림
+      document.querySelectorAll("#orgTabs a").forEach(a => a.addEventListener("click", () => setTimeout(paintAlbum, 0)));
+      paintAlbum();
+    }
+
+    /** 고치는 글에 이미 이어진 앨범을 읽어 둡니다 */
+    async function loadLinked(p) {
+      linked = null;
+      if (!p || !p.album_key) return;
+      const key = p.album_key;
+      const [a, ph] = await Promise.all([
+        sb.from("gallery_albums").select("album_key,title,category,org").eq("album_key", key).maybeSingle(),
+        sb.from("gallery_photos").select("storage_path").eq("album_key", key),
+      ]);
+      // 손으로 만든 앨범(custom:)이 지워졌으면 — 이어진 것이 없는 것으로 보고 새로 만듭니다
+      if (!a.data && String(key).startsWith("custom:")) return;
+      linked = {
+        key,
+        cat: (a.data && a.data.category) || p.album_cat || "daily",
+        org: (a.data && a.data.org) || (p.org === "YB" ? "YB" : "OB"),
+        title: (a.data && a.data.title) || "이어진 앨범",
+        paths: new Set((ph.data || []).map(r => r.storage_path).filter(Boolean)),
+        count: (ph.data || []).length,
+      };
+    }
+
+    /** 앨범을 만들고(또는 이어진 앨범에) 사진을 넣고, 글과 잇습니다 */
+    async function makeAlbum(pid, attached, anon) {
+      const gOrg = org === "YB" ? "YB" : "OB";
+      const isAdm = !!(profile && profile.is_admin);
+      const who = { owner_name: (isAdm || anon) ? "" : (profile.name || ""), owner_admin: isAdm && !anon };
+      const day = eventDay();
+      let key = linked ? linked.key : "";
+      const gcat = linked ? linked.cat : (albCat.value || "daily");
+      if (!key) {
+        key = "custom:" + (crypto.randomUUID ? crypto.randomUUID()
+              : Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
+        const r = await sb.from("gallery_albums").insert({
+          album_key: key, title: albumTitle() || "사진첩", category: gcat, event_date: day, org: gOrg,
+          created_by: user.id, updated_by: user.id, ...who,
+        });
+        if (r.error) throw new Error("앨범을 만들지 못했습니다 — " + r.error.message);
+        // 다음 단계에서 막혀 다시 누르셔도 앨범이 또 생기지 않도록 기억해 둡니다
+        linked = { key, cat: gcat, org: gOrg, title: albumTitle() || "사진첩", paths: new Set(), count: 0 };
+      }
+      const have = linked ? linked.paths : new Set();
+      const imgs = attached.filter(f => isImg(f) && f.path && !have.has(f.path));
+      if (imgs.length) {
+        const start = linked ? linked.count : 0;
+        const rows = imgs.map((f, i) => ({
+          org: gOrg, category: gcat, album_key: key,
+          image_url: sb.storage.from("board").getPublicUrl(f.path).data.publicUrl,
+          storage_path: f.path,          // 글에 붙은 파일을 그대로 가리킵니다
+          taken_at: day, sort: start + i, created_by: user.id, ...who,
+        }));
+        const r = await sb.from("gallery_photos").insert(rows);
+        if (r.error) throw new Error("사진을 앨범에 넣지 못했습니다 — " + r.error.message);
+        if (linked) { imgs.forEach(f => linked.paths.add(f.path)); linked.count += imgs.length; }
+      }
+      const u = await sb.from("posts").update({ album_key: key, album_cat: gcat }).eq("id", pid);
+      if (u.error) throw new Error(/album_key|album_cat/.test(u.error.message || "")
+        ? "글과 앨범을 잇는 칸이 아직 없습니다 — auth/post_calendar_date.sql 을 한 번 실행해주세요."
+        : "글과 앨범을 잇지 못했습니다 — " + u.error.message);
+      return { key, cat: gcat, added: imgs.length };
     }
 
     // 수정 모드
@@ -373,6 +599,16 @@ export async function initWrite(ORG) {
         if (typeof fs === "string") { try { fs = JSON.parse(fs); } catch (e) { fs = null; } }
         files = Array.isArray(fs) ? fs : [];
         drawFiles();
+        editPost = p;
+        if (calOn && p.cal_date) {
+          calOn.checked = true;
+          calDate.value = String(p.cal_date).slice(0, 10);
+          calTime.value = String(p.cal_time || "").slice(0, 5);
+        }
+        paintCal();
+        try { await loadLinked(p); } catch (err) { linked = null; }
+        if (linked && albOn) albOn.checked = true;     // 이어진 앨범이 있으면 연동을 켜 둡니다
+        paintAlbum();
         if ("is_anon" in p) {
           hasAnonCol = true;
           origAnon = !!p.is_anon;
@@ -389,10 +625,27 @@ export async function initWrite(ORG) {
       });
     }
 
+    let postId = editId;            // 저장된 글 (새 글은 처음 저장한 뒤 채워집니다)
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const btn = document.getElementById("submitBtn");
       const msg = document.getElementById("msg");
+      // 📷 앨범 연동을 켰는데 넣을 사진이 없으면 먼저 알려 드립니다
+      const albWant = !!(albOn && albOn.checked);
+      if (albWant && !linked && freshImgs() === 0) {
+        msg.className = "msg err";
+        msg.textContent = "📷 앨범에 넣을 사진을 「파일 첨부」에 붙여 주세요. (앨범 없이 올리시려면 「앨범에도 올리기」를 끄세요)";
+        msg.dataset.albErr = "1";
+        document.getElementById("fdrop").scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+      }
+      const doAlbum = albWant && (!linked || freshImgs() > 0);   // 앨범을 만들거나 사진을 더할 일이 있는가
+      // 달력에 올리기를 켰는데 날짜가 없으면 먼저 알려 드립니다
+      if (calOn && calOn.checked && !isDay(calDate.value)) {
+        msg.className = "msg err"; msg.textContent = "📅 캘린더에 올릴 날짜를 골라 주세요.";
+        calDate.focus();
+        return;
+      }
       if (!headTag) {
         // 아래에 글로 적기보다 말머리 자리에서 바로 알려드립니다
         msg.className = "msg"; msg.textContent = "";
@@ -412,6 +665,7 @@ export async function initWrite(ORG) {
         attached = await uploadPicked(msg);
       } catch (err) {
         btn.disabled = false;
+        drawFiles();
         msg.className = "msg err";
         msg.textContent = "파일을 올리지 못했습니다: " + err.message +
           " — YB/board/sql/post_files.sql 을 실행하셨는지 확인해주세요.";
@@ -429,23 +683,49 @@ export async function initWrite(ORG) {
       };
       // is_anon 칸이 아직 없는 DB 에서도 실명 글은 그대로 써지도록, 필요할 때만 보냅니다
       if (wantAnon || hasAnonCol) row.is_anon = wantAnon;
+      // 📅 손으로 고른 달력 날짜 — 칸이 아직 없는 DB 에서도 평소 글쓰기는 그대로 되도록, 필요할 때만 보냅니다
+      if (calOn && (calOn.checked || (editPost && "cal_date" in editPost))) {
+        const on = calOn.checked && isDay(calDate.value);
+        row.cal_date = on ? calDate.value : null;
+        row.cal_time = on && calTime.value ? calTime.value : null;
+      }
       let res;
-      if (editId) {
-        res = await sb.from("posts").update({ ...row, updated_at: new Date().toISOString() }).eq("id", editId).select("id").single();
+      if (postId) {
+        res = await sb.from("posts").update({ ...row, updated_at: new Date().toISOString() }).eq("id", postId).select("id").single();
       } else {
         res = await sb.from("posts").insert({ ...row, author_id: user.id, author_name: profile.name || "" }).select("id").single();
         // 익명 글은 참여 점수에 넣지 않습니다 — 점수가 오르는 것만으로 누가 썼는지 짐작할 수 있어서
         if (!res.error && !wantAnon) noteActivity("post", 1, res.data && res.data.id);
+        if (!res.error && res.data) postId = res.data.id;
       }
-      btn.disabled = false;
       if (res.error) {
+        btn.disabled = false;
+        paintAlbum();
         msg.className = "msg err";
         msg.textContent = /is_anon/.test(res.error.message || "")
           ? "익명 쓰기가 아직 켜지지 않았습니다 — 운영진이 auth/anon_posting.sql 을 한 번 실행해주세요."
+          : /cal_date|cal_time/.test(res.error.message || "")
+          ? "캘린더 날짜 칸이 아직 없습니다 — 운영진이 auth/post_calendar_date.sql 을 한 번 실행해주세요. (📅 캘린더에 올리기를 끄면 저장됩니다)"
           : "등록 실패: " + res.error.message;
-      } else {
-        location.href = HOME + "/post.html?id=" + res.data.id;
+        return;
       }
+      // 📷 글과 같은 이름의 앨범을 만들고 사진을 넣어 잇습니다
+      if (doAlbum) {
+        msg.className = "msg"; msg.style.display = "block";
+        msg.textContent = linked ? "앨범에 사진을 더하는 중…" : "앨범을 만들고 사진을 넣는 중…";
+        try {
+          await makeAlbum(postId, attached, wantAnon);
+        } catch (err) {
+          btn.disabled = false;
+          try { await loadLinked({ album_key: (editPost && editPost.album_key) || null }); } catch (e2) {}
+          paintAlbum();
+          msg.style.display = "";
+          msg.className = "msg err";
+          msg.textContent = "글은 저장했지만 " + err.message;
+          return;
+        }
+      }
+      location.href = HOME + "/post.html?id=" + postId;
     });
   }
 }
