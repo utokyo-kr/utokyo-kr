@@ -64,6 +64,10 @@
     box-shadow:0 6px 18px rgba(238,42,123,.3);}
   .bmk.go{cursor:pointer;}
   .bmk.go:hover{filter:brightness(1.07);transform:translateY(-1px);transition:.15s;}
+  .plist{margin-top:12px;max-height:260px;overflow:auto;border:1px solid #ece5d4;border-radius:6px;padding:8px 12px;
+    font-size:13px;line-height:1.75;background:#fff;}
+  .plist span{color:#a8a291;margin-right:6px;}
+  .plist em{font-style:normal;color:#8a6d2b;font-size:12px;}
 </style>
 </head>
 <body>
@@ -246,43 +250,149 @@ if (!user) {
     if (ap === "오전" && h === 12) h = 0;
     return `${y}-${String(+mo).padStart(2,"0")}-${String(+d).padStart(2,"0")}T${String(h).padStart(2,"0")}:${mi}:00+09:00`;
   }
-  function parseFbTime(raw) {
-    // "홍길동 · 3일 · " 형태 → 상대시간은 근사치로
-    const rel = (raw || "").match(/·\s*(\d+)\s*(분|시간|일|주|개월|년)/);
-    const abs = (raw || "").match(/(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일/);
-    if (abs) return `${abs[1]}-${String(+abs[2]).padStart(2,"0")}-${String(+abs[3]).padStart(2,"0")}T12:00:00+09:00`;
-    if (rel) {
-      const n = +rel[1], u = rel[2];
-      const ms = { "분":60e3, "시간":36e5, "일":864e5, "주":6048e5, "개월":2592e6, "년":31536e6 }[u] || 0;
-      return new Date(Date.now() - n * ms).toISOString();
+  /** 페이스북 게시 시각 — 여러 모양을 모두 받습니다.
+   *    「2026-10-28T00:57:00+09:00」 (지금 수집기)
+   *    「2026년 10월 28일 수요일 오전 12:57」 · 「2026년 10월 28일」
+   *    「10월 28일」 (올해 — 아직 안 온 날이면 작년)  · 「3일」 「5시간」 「어제」
+   *    예전 수집기의 「홍길동 · 3일 · …」 통째 글 */
+  function parseFbTime(t) {
+    const s = String(t || "").trim();
+    const two = n => String(n).padStart(2, "0");
+    if (/^\d{4}-\d{2}-\d{2}T/.test(s)) { const d = new Date(s); if (!isNaN(d.getTime())) return /[+-]\d{2}:\d{2}$|Z$/.test(s) ? s : d.toISOString(); }
+    let m = s.match(/(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일(?:\s*(?:[월화수목금토일]요일)?\s*(오전|오후)?\s*(\d{1,2}):(\d{2}))?/);
+    if (m) {
+      let h = m[5] ? +m[5] : 12;
+      if (m[4] === "오후" && h !== 12) h += 12;
+      if (m[4] === "오전" && h === 12) h = 0;
+      return `${m[1]}-${two(+m[2])}-${two(+m[3])}T${two(h)}:${m[6] || "00"}:00+09:00`;
+    }
+    m = s.match(/(\d{1,2})월\s*(\d{1,2})일/);
+    if (m) {
+      const now = new Date();
+      let y = now.getFullYear();
+      if (new Date(y, +m[1] - 1, +m[2]) > now) y -= 1;
+      return `${y}-${two(+m[1])}-${two(+m[2])}T12:00:00+09:00`;
+    }
+    if (/어제/.test(s)) return new Date(Date.now() - 864e5).toISOString();
+    m = s.match(/(\d+)\s*(분|시간|일|주|개월|년)/);
+    if (m) {
+      const ms = { "분": 60e3, "시간": 36e5, "일": 864e5, "주": 6048e5, "개월": 2592e6, "년": 31536e6 }[m[2]] || 0;
+      return new Date(Date.now() - (+m[1]) * ms).toISOString();
     }
     return new Date().toISOString();
   }
+
+  /** 글 내용으로 지금 게시판 갈래·말머리를 고릅니다 (총동문회 기준).
+   *  예전의 「홍보·채용(promo)」은 게시판에서 빠졌으므로 구인·채용 / 단행본 및 연구소개 / 포럼·세미나로 나눕니다. */
   function classify(text) {
     const s = (text || "").replace(/\s/g, "");
     const has = (...ws) => ws.some(w => s.includes(w.replace(/\s/g, "")));
-    if (has("부고","삼가 고인","별세","영면","조의","빈소","발인","모친상","부친상")) return ["condolence","부고"];
+    if (has("부고","삼가 고인","별세","영면","조의","빈소","발인","모친상","부친상","빙부상","빙모상")) return ["condolence","부고"];
     if (has("결혼","화촉","청첩")) return ["condolence","결혼"];
     if (has("출산","득남","득녀")) return ["condolence","출산"];
-    if (has("#공지사항","총회 안내","정기총회","회비 납부","연회비","공지드립니다","공지합니다","안내드립니다")) {
-      if (has("총회")) return ["notice","총회"];
+    if (has("#공지사항","[공지]","[안내]","총회 안내","정기총회","회비 납부","연회비","공지드립니다","공지합니다","안내드립니다")) {
+      if (has("정기총회","총회 안내")) return ["notice","총회"];
       if (has("회비")) return ["notice","회비"];
       return ["notice","안내"];
     }
-    if (has("멘토","멘티","진로 상담","유학 상담","대학원 진학")) return ["mentoring","멘토링"];
-    if (has("출간","출판","저서","신간","번역서")) return ["promo","저서"];
-    if (has("논문","연구성과","학술지","게재","특허","수상")) return ["promo","논문·연구"];
-    if (has("제품","출시","신상품")) return ["promo","상품"];
-    if (has("창업","설립","대표이사","취임","채용","구인","모집합니다")) return ["promo","기업"];
-    if (has("강연","심포지엄","학회","전시","공연")) return ["promo","행사"];
+    if (has("통역","아르바이트","알바","시급","시터","과외")) return ["jobs","아르바이트"];
+    if (has("인턴")) return ["jobs","인턴"];
+    if (has("채용","구인","모집합니다","경력직","신입사원")) return ["jobs", has("일본","도쿄","東京","日本") ? "일본채용" : "한국채용"];
+    if (has("창업","설립","대표이사","취임")) return ["jobs","기업홍보"];
+    if (has("멘토","멘티","진로 상담","유학 상담","대학원 진학")) return ["mentoring","진로상담"];
+    if (has("출간","출판","저서","신간","번역서")) return ["research","단행본"];
+    if (has("논문","연구성과","학술지","게재","특허")) return ["research","연구"];
+    if (has("신제품","신상품","제품 출시")) return ["research","신규개발제품"];
+    if (has("포럼","세미나","심포지엄","학회","강연","간담회","북콘서트")) return ["forum","세미나"];
     if (has("골프","라운딩")) return ["club","골프"];
     if (has("등산","산행","둘레길")) return ["club","등산"];
     if (has("모임","회식","친목","동호회","뒤풀이")) return ["club","친목"];
-    if (has("포럼","세미나","간담회","스터디")) return ["club","학술"];
-    if (has("질문","궁금","문의드립니다")) return ["free","질문"];
+    if (has("질문","궁금","문의드립니다","여쭙","여쭤")) return ["free","질문"];
     if (has("공유","기사","소식","정보")) return ["free","정보공유"];
     return ["free","일상"];
   }
+  /** 학생회 게시판에 넣을 때는 학생회 갈래·말머리로 바꿉니다 */
+  function forYB([cat, tag]) {
+    if (cat === "notice") return ["notice", tag === "총회" ? "학생회" : "안내"];
+    if (cat === "jobs" || cat === "free" || cat === "mentoring") return [cat, tag];
+    if (cat === "club") return ["club", (tag === "골프" || tag === "등산") ? "운동" : "친목"];
+    if (cat === "forum") return ["club", "학술"];
+    if (cat === "research") return ["free", "정보공유"];
+    return ["free", "일상"];                       // 경조사 등
+  }
+
+  /** 한국 날짜 (YYYY-MM-DD) */
+  const kday = t => { const d = new Date(t); return isNaN(d.getTime()) ? String(t || "").slice(0, 10)
+    : new Date(d.getTime() + 9 * 36e5).toISOString().slice(0, 10); };
+
+  /** 펼친 글 끝에 붙는 「적게 보기」, 덜 펼친 「… 더 보기」 를 걷어냅니다 */
+  function cleanText(t) {
+    return String(t || "")
+      .replace(/\.\.\.더보기/g, "")
+      .replace(/\s*(?:…\s*)?(더 보기|적게 보기|See more|See less)\s*$/g, "")
+      .replace(/[ \t]+\n/g, "\n")
+      .trim();
+  }
+
+  /** 제목 — 인사·자기소개 줄은 건너뛰고, 「찾습니다·모집·안내·여쭙니다」 같은 줄을 먼저 씁니다 */
+  function pickTitle(text) {
+    const strip = x => x.replace(/^\s*#+\s*/, "").replace(/^\s*[\[【][^\]】]{1,14}[\]】]\s*/, "").trim();
+    const first = (text.split("\n").find(x => x.trim()) || "").trim();
+    let pick = "";
+    if (/^\s*[\[【][^\]】]{1,14}[\]】]/.test(first)) pick = strip(first.split(/(?<=[.!?。])\s+/)[0]);   // [안내] 처럼 말머리를 단 글
+    if (!pick) {
+      const KEY = /(찾습니다|찾고 있습니다|모집|구합니다|안내|공지|소개|초대|개최|출간|출판)/;
+      const sents = text.split(/\n+|(?<=[.!?。])\s+/).map(x => strip(x))
+        .map(x => x.replace(/^(안녕하세요|안녕하십니까|반갑습니다)[.,!~\s]*/, "").trim())   // 인사말은 앞머리만 뗍니다
+        .filter(Boolean);
+      // 자기소개 줄 — 「…졸업생 홍길동입니다」 「…라고 합니다」 「현재는 …에 있습니다」
+      const intro = x => x.length < 70 && !KEY.test(x) && (
+        /(이라고|라고) 합니다\.?$/.test(x) ||
+        (/[가-힣]{2,4}입니다\.?$/.test(x) && /(졸업|과정|출신|소속|전공)/.test(x)) ||
+        (/^(현재는?|저는)\s/.test(x) && /있습니다\.?$/.test(x)));
+      const body = sents.filter(x => !intro(x));
+      pick = body.slice(0, 6).find(x => KEY.test(x))
+          || body.slice(0, 6).find(x => /(여쭙|여쭤|부탁드립니다)/.test(x))
+          || body[0] || sents[0] || "";
+    }
+    pick = pick.replace(/\s+/g, " ").trim();
+    return pick.length > 58 ? pick.slice(0, 57) + "…" : pick;
+  }
+
+  /** 페이스북 그룹 글 주소를 한 모양으로 (예전에 옮긴 글과 겹치는지 견주기 위해) */
+  const FB_GROUP = "Korean.Alumni.ut", FB_GROUP_ID = "286637871392457";
+  function fbPostId(a) {
+    const u = String((a && a.url) || "");
+    const m = u.match(/\/groups\/[^/]+\/(?:posts|permalink)\/(\d+)/) || u.match(/multi_permalinks=(\d+)/);
+    return (m && m[1]) || (/^\d{8,}$/.test(String((a && a.id) || "")) && /\/groups\//.test(u) ? String(a.id) : "");
+  }
+  function fbUrls(id) {
+    return [`https://www.facebook.com/groups/${FB_GROUP}/posts/${id}/`,
+            `https://www.facebook.com/groups/${FB_GROUP_ID}/posts/${id}/`,
+            `https://www.facebook.com/groups/${FB_GROUP}/permalink/${id}/`,
+            `https://www.facebook.com/groups/${FB_GROUP_ID}/permalink/${id}/`];
+  }
+
+  /** 수집 파일에 담긴 사진(그림 데이터 또는 주소)을 받아 게시판 저장소에 올립니다 */
+  async function uploadImgs(list, org) {
+    const files = [];
+    for (let k = 0; k < (list || []).length && k < 6; k++) {
+      const src = String(list[k] || "");
+      try {
+        const res = await fetch(src, src.startsWith("data:") ? {} : { mode: "cors" });
+        if (!res.ok) throw new Error(res.status);
+        const blob = await res.blob();
+        if (!/^image\//.test(blob.type || "") || blob.size < 2000) throw new Error("not image");
+        const ext = (blob.type.split("/")[1] || "jpg").replace("jpeg", "jpg").replace(/[^a-z0-9]/g, "") || "jpg";
+        const path = `${org}/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`;
+        const up = await sb.storage.from("board").upload(path, blob, { cacheControl: "3600", contentType: blob.type });
+        if (up.error) throw new Error(up.error.message);
+        files.push({ name: `사진${files.length + 1}.${ext}`, path, size: blob.size, type: blob.type });
+      } catch (e) { /* 막힌 사진은 건너뜁니다 (페이스북 사진 주소는 며칠 지나면 막힙니다) */ }
+    }
+    return files;
+  }
+
   function cleanFb(raw) {
     // 첫 줄=작성자, 이후 메타(· 시간 ·) 제거, 하단 반응/댓글 영역 제거
     const lines = (raw || "").split("\n").map(s => s.trim()).filter(Boolean);
@@ -304,47 +414,53 @@ if (!user) {
       try { arr = JSON.parse(r.result); } catch (e) { alert("JSON 파일을 읽을 수 없습니다."); return; }
       if (!Array.isArray(arr) || !arr.length) { alert("수집된 글이 없습니다."); return; }
 
+      const ORG_HERE = "YB";                 // 이 화면이 넣는 게시판
+      const PUB = ORG_HERE === "YB" ? ["notice", "jobs", "exam"] : ["notice", "condolence"];   // 누구나 보는 갈래
       rows = arr.map(a => {
         const site = a.site || (a.raw ? "facebook" : "band");
         let author, text, when;
-        if (site === "facebook") {
+        if (site === "facebook" && a.raw && !a.text) {          // 예전 수집기 (글 통째)
           const c = cleanFb(a.raw);
           author = c.author; text = c.body; when = parseFbTime(a.raw);
+        } else if (site === "facebook") {                       // 지금 수집기 (본문·작성자·시각이 나뉘어 있음)
+          author = (a.author || "").replace(/\s+/g, " ").trim() || "동문";
+          text = cleanText(a.text);
+          when = parseFbTime(a.time);
         } else {
           author = (a.author || "").replace(/\s+/g, " ").trim() || "동문";
-          text = (a.text || "").replace(/\.\.\.더보기/g, "").trim();
+          text = cleanText(a.text);
           when = parseBandTime(a.time) || isoTime(a.time);
         }
         if (!text || text.length < 20) return null;
-        const [cat, tag] = classify(text);
-        // 원문에 이미 [말머리]가 있으면 제거해 중복 방지
-        const first = (text.split("\n").find(x => x.trim()) || "")
-          .replace(/^\s*[#]+\s*/, "")
-          .replace(/^\s*[\[【][^\]】]{1,14}[\]】]\s*/, "")
-          .slice(0, 58);
-        const org = "YB";                       // 이 화면은 도쿄대학 한국인학생회 전용입니다
-        // 학생회 게시판에는 그쪽 분류로 바꿔 넣는다
-        const YB_MAP = { notice:"notice", free:"free", club:"free",
-                         promo:"jobs", condolence:"free", mentoring:"mentoring" };
+        let [cat, tag] = classify(text);
+        if (ORG_HERE === "YB") [cat, tag] = forYB([cat, tag]);
+        const fid = (site === "facebook" && ORG_HERE === "OB") ? fbPostId(a) : "";
         return {
-          author_name: author.slice(0, 40), org: org,
-          category: org === "YB" ? (YB_MAP[cat] || "free") : cat,
-          title: `[${tag}] ${first}`, content: text,
-          visibility: "members", source: site,
+          author_name: author.slice(0, 40), org: ORG_HERE, category: cat,
+          title: `[${tag}] ${pickTitle(text)}`, content: text,
+          visibility: PUB.includes(cat) ? "public" : "members", source: site,
           image_url: null, images: null,
-          source_url: a.url, created_at: when
+          source_url: fid ? fbUrls(fid)[0] : a.url, created_at: when,
+          _alts: fid ? fbUrls(fid) : [a.url].filter(Boolean),             // 겹침 검사용 주소들
+          _imgs: Array.isArray(a.imgs) ? a.imgs.filter(Boolean) : [],      // 함께 올릴 사진
         };
       }).filter(Boolean);
+      rows.sort((x, y) => (x.created_at < y.created_at ? 1 : -1));       // 최신 글이 위로
 
       document.getElementById("preview").innerHTML =
         `<table class="prev">
           <tr><td>넣을 게시판</td><td><b>${rows[0] ? (rows[0].org === "YB" ? "도쿄대학 한국인학생회 (YB)" : "재한 도쿄대학 총동문회 (OB)") : "-"}</b></td></tr>
           <tr><td>수집 파일</td><td>${f.name}</td></tr>
-          <tr><td>읽은 글</td><td><b>${arr.length}건</b> → 등록 대상 <b>${rows.length}건</b> (짧은 글 제외)</td></tr>
+          <tr><td>읽은 글</td><td><b>${arr.length}건</b> → 등록 대상 <b>${rows.length}건</b> (짧은 글 제외)` +
+            `${rows.some(r => r._imgs.length) ? ` · 사진 <b>${rows.reduce((n, r) => n + Math.min(r._imgs.length, 6), 0)}장</b>` : ""}</td></tr>
           <tr><td>출처</td><td>${rows[0] ? ({ band:"네이버 밴드", facebook:"페이스북", instagram:"인스타그램" }[rows[0].source] || rows[0].source) : "-"}</td></tr>
-          <tr><td>가장 최근</td><td>${rows[0] ? (rows[0].created_at || "").slice(0,10) : "-"}</td></tr>
+          <tr><td>가장 최근</td><td>${rows[0] ? kday(rows[0].created_at) : "-"}</td></tr>
         </table>
-        <div class="warn">이 화면은 <b>글만</b> 게시판에 담습니다 (사진은 로그인해야 열리는 주소라 담기지 않습니다).<br>인스타그램 글을 <b>게시판과 사진첩 양쪽</b>에 담으시려면 <a href="insta.html" style="color:#b3453b;text-decoration:underline;font-weight:700;">Instagram 가져오기</a> 화면을 쓰세요.</div>`;
+        <div class="plist">${rows.slice(0, 40).map(r =>
+          `<div><span>${kday(r.created_at)}</span> ${String(r.title).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]))}` +
+          `${r._imgs.length ? ` <em>📷${Math.min(r._imgs.length, 6)}</em>` : ""}</div>`).join("")}</div>
+        <div class="warn">이미 게시판에 있는 글은 「등록하기」를 누를 때 <b>자동으로 건너뜁니다</b>.
+          수집 파일에 사진이 담겨 있으면 함께 올라갑니다 (로그인해야 열리는 사진 주소는 건너뜁니다).<br>인스타그램 글을 <b>게시판과 사진첩 양쪽</b>에 담으시려면 <a href="insta.html" style="color:#b3453b;text-decoration:underline;font-weight:700;">Instagram 가져오기</a> 화면을 쓰세요.</div>`;
       goBtn.disabled = rows.length === 0;
     };
     r.readAsText(f, "utf-8");
@@ -651,27 +767,34 @@ if (!user) {
     log.style.display = "block";
     log.textContent = "이미 등록된 글을 확인하는 중…\n";
 
-    // 기존 source_url 조회 (중복 제외)
-    const urls = rows.map(r => r.source_url).filter(Boolean);
+    // 이미 있는 글 거르기 — 같은 글이 주소 모양만 다르게 들어 있어도 알아봅니다
+    const urls = [...new Set(rows.flatMap(r => r._alts))];
     const existing = new Set();
-    for (let i = 0; i < urls.length; i += 200) {
-      const { data } = await sb.from("posts").select("source_url").in("source_url", urls.slice(i, i + 200));
+    for (let i = 0; i < urls.length; i += 100) {
+      const { data } = await sb.from("posts").select("source_url").in("source_url", urls.slice(i, i + 100));
       (data || []).forEach(d => existing.add(d.source_url));
     }
-    const fresh = rows.filter(r => !existing.has(r.source_url));
-    log.textContent += `이미 있는 글 ${existing.size}건은 건너뜁니다.\n새로 등록할 글: ${fresh.length}건\n\n`;
+    const fresh = rows.filter(r => !r._alts.some(u => existing.has(u)));
+    log.textContent += `이미 있는 글 ${rows.length - fresh.length}건은 건너뜁니다.\n새로 등록할 글: ${fresh.length}건\n\n`;
 
     if (!fresh.length) { log.textContent += "새로 등록할 글이 없습니다."; goBtn.disabled = false; return; }
 
-    let ok = 0, fail = 0;
-    for (let i = 0; i < fresh.length; i += 50) {
-      const chunk = fresh.slice(i, i + 50).map(r => ({ ...r, author_id: user.id }));
-      const { error } = await sb.from("posts").insert(chunk);
-      if (error) { fail += chunk.length; log.textContent += `오류: ${error.message}\n`; }
-      else ok += chunk.length;
-      log.textContent += `진행 ${Math.min(i + 50, fresh.length)}/${fresh.length}\n`;
+    let ok = 0, fail = 0, pics = 0;
+    for (const [i, r] of fresh.entries()) {
+      log.textContent += `(${i + 1}/${fresh.length}) ${kday(r.created_at)} ${r.title}\n`;
       log.scrollTop = log.scrollHeight;
+      const files = r._imgs.length ? await uploadImgs(r._imgs, r.org) : [];
+      pics += files.length;
+      const { _alts, _imgs, ...row } = r;
+      if (files.length) {
+        row.files = files;
+        row.image_url = sb.storage.from("board").getPublicUrl(files[0].path).data.publicUrl;   // 목록 작은 사진
+      }
+      const { error } = await sb.from("posts").insert({ ...row, author_id: user.id });
+      if (error) { fail++; log.textContent += `   오류: ${error.message}\n`; }
+      else ok++;
     }
+    if (pics) log.textContent += `\n사진 ${pics}장을 함께 올렸습니다.`;
     log.textContent += `\n완료 — 등록 ${ok}건${fail ? ` / 실패 ${fail}건` : ""}`;
     document.getElementById("preview").insertAdjacentHTML("beforeend",
       `<div class="ok">${ok}건이 게시판에 등록되었습니다. <a href="/YB/board.html" style="color:#3f6a3a;text-decoration:underline;">게시판 보기 →</a></div>`);
