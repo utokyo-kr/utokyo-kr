@@ -346,6 +346,22 @@ const ORG = "YB";
   document.getElementById("ameta").textContent =
     `${CAT_NAME[cat] || cat} · 사진 ${album.photos.length}장`;
 
+  /* 이 앨범과 이어진 게시글 — 글 화면의 「📷 사진첩 보기」와 짝을 이룹니다.
+     (글쓰기·수정 화면의 「저장하고 앨범 만들기」로 만든 앨범이면 여기 단추가 생깁니다) */
+  sb.from("posts").select("id,title").eq("album_key", album.key)
+    .order("created_at", { ascending: false }).limit(1)
+    .then(({ data }) => {
+      const p = data && data[0];
+      const backs = document.querySelector(".ahead .backs");
+      if (!p || !backs) return;
+      const a = document.createElement("a");
+      a.className = "back postback";
+      a.href = "post.html?id=" + encodeURIComponent(p.id);
+      a.textContent = "📄 이 앨범의 게시글";
+      a.title = p.title || "";
+      backs.insertBefore(a, backs.children[1] || null);
+    }, () => {});
+
   const esc = s => String(s == null ? "" : s)
     .replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const grid = document.getElementById("agrid");

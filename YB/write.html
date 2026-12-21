@@ -13,6 +13,58 @@
 <title>글쓰기 | 도쿄대학 한국인학생회</title>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700&family=Noto+Serif+KR:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/YB/board/board.css?v=335">
+<style>
+/* ── 📅 캘린더 · 📷 앨범 연동 (글쓰기·수정) ───────────────── */
+.linkpick{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:12px;margin-top:8px;}
+.lp{display:flex;align-items:center;gap:14px;width:100%;text-align:left;cursor:pointer;font-family:inherit;
+  padding:14px 18px;border:1px solid #ddd6c6;border-radius:18px;background:linear-gradient(#ffffff,#faf8f2);
+  color:#5a5648;transition:transform .18s, box-shadow .18s, background .18s, border-color .18s;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 2px 3px rgba(60,50,20,.1),0 5px 12px rgba(60,50,20,.13);}
+.lp:hover{transform:translateY(-2px);border-color:#c9a24b;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 4px 6px rgba(60,50,20,.12),0 10px 20px rgba(60,50,20,.18);}
+.lp:active{transform:translateY(1px);box-shadow:inset 0 2px 5px rgba(0,0,0,.15);}
+.lp:focus-visible{outline:3px solid rgba(201,162,75,.45);outline-offset:2px;}
+.lp .lp-ico{flex:none;width:46px;height:46px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-size:22px;background:radial-gradient(circle at 35% 30%,#fffaf0,#f1e9d6);
+  box-shadow:inset 0 0 0 1px rgba(201,162,75,.25);transition:.18s;}
+.lp .lp-tx{flex:1;display:flex;flex-direction:column;gap:3px;min-width:0;}
+.lp .lp-tx b{font-size:15.5px;font-weight:700;color:#2a2f3d;letter-spacing:-.01em;}
+.lp .lp-tx small{font-size:12.5px;color:#8a8574;line-height:1.45;}
+.lp .lp-sw{flex:none;position:relative;width:44px;height:26px;border-radius:100px;background:#e3dccb;
+  box-shadow:inset 0 1px 3px rgba(0,0,0,.18);transition:background .18s;}
+.lp .lp-sw i{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;
+  box-shadow:0 1px 3px rgba(0,0,0,.28);transition:left .2s cubic-bezier(.3,1.4,.5,1);}
+.lp.on{background:linear-gradient(#1d2d4a,#101d33);border-color:#101d33;color:#fff;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 3px 5px rgba(16,29,51,.28),0 8px 18px rgba(16,29,51,.3);}
+.lp.on:hover{border-color:#e8c876;}
+.lp.on .lp-ico{background:radial-gradient(circle at 35% 30%,#3a4a68,#22314f);box-shadow:inset 0 0 0 1px rgba(232,200,118,.55);}
+.lp.on .lp-tx b{color:#fff;}
+.lp.on .lp-tx small{color:#cfc8b6;}
+.lp.on .lp-sw{background:#e8c876;}
+.lp.on .lp-sw i{left:21px;}
+.lp-panel{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:10px;padding:13px 18px;
+  border:1px solid #e6dfcc;border-radius:14px;background:#fdfbf6;animation:lpIn .2s ease-out;}
+.lp-panel[hidden]{display:none;}
+@keyframes lpIn{from{opacity:0;transform:translateY(-4px);}to{opacity:1;transform:none;}}
+.lp-panel .lp-pt{font-size:13.5px;font-weight:700;color:#3a4050;margin-right:4px;}
+.lp-panel input[type=date],.lp-panel input[type=time],.lp-panel select{width:auto;padding:7px 11px;font-size:14px;
+  border-radius:8px;background:#fff;}
+.lp-panel .lb-hint{flex-basis:100%;font-size:12.5px;color:#8a8574;line-height:1.6;}
+.lp-panel .lb-hint b{color:#4a4638;font-weight:600;}
+.lp-panel .lb-hint a{color:#8a6d2b;border-bottom:1px solid #d8cba8;}
+/* 학생회(YB) 초록 */
+body.yb .lp:hover{border-color:#4f9d5d;}
+body.yb .lp .lp-ico{background:radial-gradient(circle at 35% 30%,#f7fcf8,#e3f1e6);box-shadow:inset 0 0 0 1px rgba(79,157,93,.25);}
+body.yb .lp.on{background:linear-gradient(#2a6b40,#1e5230);border-color:#1e5230;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 3px 5px rgba(30,82,48,.28),0 8px 18px rgba(30,82,48,.3);}
+body.yb .lp.on:hover{border-color:#a5dcae;}
+body.yb .lp.on .lp-ico{background:radial-gradient(circle at 35% 30%,#3b7f52,#245e38);box-shadow:inset 0 0 0 1px rgba(165,220,174,.6);}
+body.yb .lp.on .lp-tx small{color:#cfe6d4;}
+body.yb .lp.on .lp-sw{background:#a5dcae;}
+body.yb .lp:focus-visible{outline-color:rgba(79,157,93,.45);}
+body.yb .lp-panel{border-color:#cfe3d4;background:#fbfefb;}
+body.yb .lp-panel .lb-hint a{color:#2a6b40;border-bottom-color:#bfe0c6;}
+</style>
 </head>
 <body class="yb">
 
@@ -100,6 +152,33 @@
       </div>
       <div class="flist" id="flist"></div>
 
+      <label>캘린더 · 앨범 연동 <span style="font-weight:300;color:#9a947f;">(필요한 것만 눌러서 켜세요)</span></label>
+      <div class="linkpick">
+        <button type="button" class="lp" id="calTg" aria-pressed="false">
+          <span class="lp-ico">📅</span>
+          <span class="lp-tx"><b>캘린더에 올리기</b><small id="calSub">행사 날에 달력에 띄웁니다 · 지난 날짜도 됩니다</small></span>
+          <span class="lp-sw" aria-hidden="true"><i></i></span>
+        </button>
+        <button type="button" class="lp" id="albTg" aria-pressed="false">
+          <span class="lp-ico">📷</span>
+          <span class="lp-tx"><b>앨범에도 올리기</b><small id="albSub">글 제목으로 갤러리 앨범을 만들어 사진을 넣습니다</small></span>
+          <span class="lp-sw" aria-hidden="true"><i></i></span>
+        </button>
+      </div>
+      <input type="checkbox" id="calOn" hidden>
+      <input type="checkbox" id="albOn" hidden>
+      <div class="lp-panel" id="calRow" hidden>
+        <span class="lp-pt">📅 날짜</span>
+        <input type="date" id="calDate" title="달력에 실을 날 — 지난 날짜도 됩니다">
+        <input type="time" id="calTime" title="시각 (적지 않아도 됩니다)">
+        <div class="lb-hint" id="calHint"></div>
+      </div>
+      <div class="lp-panel" id="albRow" hidden>
+        <span class="lp-pt">📷 갤러리 분류</span>
+        <select id="albCat" title="앨범을 넣을 갤러리 분류"></select>
+        <div class="lb-hint" id="albHint"></div>
+      </div>
+
       <div style="display:flex;gap:10px;align-items:center;margin-top:20px;">
         <button class="btn dark" id="submitBtn" type="submit">등록하기</button>
         <button class="btn line" id="backBtn" type="button">돌아가기</button>
@@ -110,7 +189,7 @@
 </div>
 
 <script type="module">
-import { initWrite } from "/YB/board/write-core.js?v=335";
+import { initWrite } from "/YB/board/write-core.js?v=340";
 initWrite("YB");
 </script>
 
