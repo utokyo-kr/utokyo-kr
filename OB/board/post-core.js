@@ -350,7 +350,6 @@ function linkify(s) {
       ${attachedPdfs(p.files)}
       ${fileBox(p.files)}
       <div id="albumLink"></div>
-      <div id="galShare"></div>
       ${p.source_url ? `<div class="src"><a href="${p.source_url}" target="_blank" rel="noopener">원문 보기 →</a></div>` : ""}
       ${p.source === "facebook" ? '<div class="src">※ 페이스북 그룹에서 옮겨온 글입니다.</div>' :
         p.source === "band" ? '<div class="src">※ 네이버 밴드에서 옮겨온 글입니다.</div>' :
@@ -581,16 +580,13 @@ function linkify(s) {
     }
 
 
-    /* 운영진 : 이 글에 붙은 사진을 갤러리 앨범으로 보냅니다.
-       사진을 다시 올리지 않고 같은 파일을 가리키게 하므로 빠르고 자리도 안 먹습니다. */
-
     /* ── 이 글과 이어진 사진첩 ─────────────────────
-       글쓴이와 운영진이 앨범을 골라 두면, 보시는 분께는
-       「사진첩 보기」 단추 하나만 깔끔하게 보입니다. */
+       글쓰기·수정 화면의 「📷 앨범에도 올리기」로 앨범을 만들면 글과 이어지고,
+       보시는 분께는 「사진첩 보기」 단추 하나만 깔끔하게 보입니다.
+       (예전의 「이 글과 이어진 사진첩 — 잇기」 고르개와 운영진 「갤러리에 공유」 상자는
+        그 단추로 합치면서 없앴습니다 — 2026.12) */
     {
       const slot = document.getElementById("albumLink");
-      const canLink = !!(meProfile && (meProfile.is_admin ||
-                        (user && p.author_id === user.id)));
       const draw = (key, cat, title) => {
         if (!slot) return;
         slot.innerHTML = key
@@ -609,127 +605,6 @@ function linkify(s) {
           .then(({ data }) => {
             if (data) draw(p.album_key, p.album_cat || data.category, data.title);
           });
-      }
-
-      if (canLink) {
-        const pick = document.createElement("div");
-        pick.className = "albumpick";
-        pick.innerHTML =
-          '<span class="ap-t">이 글과 이어진 사진첩</span>' +
-          '<select class="ap-sel"><option value="">불러오는 중…</option></select>' +
-          '<button type="button" class="ap-go">잇기</button>' +
-          '<span class="ap-msg"></span>';
-        slot.parentNode.insertBefore(pick, slot.nextSibling);
-        const sel = pick.querySelector(".ap-sel");
-        const go = pick.querySelector(".ap-go");
-        const msg = pick.querySelector(".ap-msg");
-        go.disabled = true;
-
-        sb.from("gallery_albums").select("album_key,title,category").eq("org", ORG)
-          .then(({ data }) => {
-            const list = (data || []).filter(a => a.album_key);
-            list.sort((a, b) => String(b.album_key).localeCompare(String(a.album_key)));
-            sel.innerHTML = '<option value="">— 잇지 않음 —</option>' + list.map(a =>
-              '<option value="' + escapeHtml(a.album_key) + '"' +
-              ' data-cat="' + escapeHtml(a.category || "") + '"' +
-              ' data-title="' + escapeHtml(a.title || "") + '"' +
-              (a.album_key === p.album_key ? " selected" : "") + '>' +
-              escapeHtml(a.title || a.album_key) + '</option>').join("");
-            go.disabled = false;
-          });
-
-        go.addEventListener("click", async () => {
-          const opt = sel.selectedOptions[0];
-          const key = opt ? opt.value : "";
-          const cat = opt ? (opt.dataset.cat || "daily") : "";
-          const title = opt ? (opt.dataset.title || "") : "";
-          go.disabled = true;
-          msg.className = "ap-msg";
-          msg.textContent = "저장하는 중…";
-          const { error } = await sb.from("posts")
-            .update({ album_key: key || null, album_cat: key ? cat : null })
-            .eq("id", p.id);
-          go.disabled = false;
-          if (error) {
-            msg.className = "ap-msg err";
-            msg.textContent = /album_key|album_cat/.test(error.message || "")
-              ? "auth/post_album_link.sql 을 한 번 실행해주세요."
-              : "저장 실패: " + error.message;
-            return;
-          }
-          p.album_key = key || null;
-          p.album_cat = key ? cat : null;
-          draw(p.album_key, p.album_cat, title || "이 행사의 사진첩");
-          msg.className = "ap-msg ok";
-          msg.textContent = key ? "이었습니다 ✓" : "끊었습니다 ✓";
-          setTimeout(() => { msg.textContent = ""; }, 1800);
-        });
-      }
-    }
-
-    if (meProfile && meProfile.is_admin) {
-      const imgs = (Array.isArray(p.files) ? p.files : []).filter(f =>
-        /^image\//.test(f.type || "") || /\.(png|jpe?g|gif|webp)$/i.test(f.name || ""));
-      const slot = document.getElementById("galShare");
-      if (slot && imgs.length) {
-        slot.className = "galshare";
-        slot.innerHTML =
-          '<span class="gs-t">사진 ' + imgs.length + '장을 갤러리에도</span>' +
-          '<select class="gs-alb"><option value="">앨범 불러오는 중…</option></select>' +
-          '<span class="gs-msg"></span>' +
-          '<button type="button" class="gs-go">갤러리에 공유</button>';
-
-        const selA = slot.querySelector(".gs-alb");
-        const btn = slot.querySelector(".gs-go");
-        const msg = slot.querySelector(".gs-msg");
-        btn.disabled = true;
-
-        // 만들어 둔 앨범만 보여드립니다 (앨범이 제 분류를 가지고 있습니다)
-        sb.from("gallery_albums").select("album_key,title,category").eq("org", ORG)
-          .then(({ data }) => {
-            const list = (data || []).filter(a => a.album_key);
-            if (!list.length) {
-              selA.innerHTML = '<option value="">만들어 둔 앨범이 없습니다</option>';
-              msg.className = "gs-msg";
-              msg.textContent = "갤러리 관리에서 앨범을 먼저 만들어 주세요.";
-              return;
-            }
-            list.sort((a, b) => String(a.category || "").localeCompare(String(b.category || "")) ||
-                                String(a.title || "").localeCompare(String(b.title || ""), "ko"));
-            selA.innerHTML = list.map(a =>
-              '<option value="' + escapeHtml(a.album_key) + '" data-cat="' + escapeHtml(a.category || "") + '">' +
-              escapeHtml(a.title || a.album_key) + '</option>').join("");
-            btn.disabled = false;
-          });
-
-        btn.addEventListener("click", async () => {
-          const opt = selA.selectedOptions[0];
-          if (!opt || !opt.value) return;
-          btn.disabled = true;
-          msg.className = "gs-msg";
-          msg.textContent = "보내는 중…";
-          const when = (p.created_at || "").slice(0, 10);
-          const rows = imgs.map((f, i) => ({
-            org: ORG,
-            category: opt.dataset.cat || "daily",
-            album_key: opt.value,
-            image_url: sb.storage.from("board").getPublicUrl(f.path).data.publicUrl,
-            storage_path: f.path,
-            caption: String(p.title || "").replace(/^\s*[\[【][^\]】]*[\]】]\s*/, ""),
-            taken_at: when || null,
-            sort: i,
-            created_by: user.id,
-          }));
-          const { error } = await sb.from("gallery_photos").insert(rows);
-          btn.disabled = false;
-          if (error) {
-            msg.className = "gs-msg err";
-            msg.textContent = "보내지 못했습니다: " + error.message;
-            return;
-          }
-          msg.className = "gs-msg ok";
-          msg.textContent = "「" + (opt.textContent || "") + "」 앨범에 올렸습니다.";
-        });
       }
     }
 
