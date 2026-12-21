@@ -160,7 +160,21 @@
     return out.join("\n").trim();
   }
 
+  /** 「2026년 10월 28일 수요일 오전 12:57」 → 2026-10-28T00:57:00+09:00
+   *  게시 시각에 마우스를 올리면 뜨는 글자가 카드 안에 숨어 있어 그것을 읽습니다. */
+  function fbFullDate(s) {
+    var m = String(s || "").match(/(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일\s*(?:[월화수목금토일]요일)?\s*(오전|오후)?\s*(\d{1,2}):(\d{2})/);
+    if (!m) return "";
+    var h = +m[5];
+    if (m[4] === "오후" && h !== 12) h += 12;
+    if (m[4] === "오전" && h === 12) h = 0;
+    var p = function (n) { return (n < 10 ? "0" : "") + n; };
+    return m[1] + "-" + p(+m[2]) + "-" + p(+m[3]) + "T" + p(h) + ":" + m[6] + ":00+09:00";
+  }
+
   function fbTime(card) {
+    var full = fbFullDate(text(card)) || fbFullDate(card.textContent || "");   // 숨긴 글자까지
+    if (full) return full;
     var best = "";
     [].forEach.call(card.querySelectorAll('a[href*="/posts/"], a[href*="/permalink/"], a[role="link"]'), function (a) {
       var t = (a.getAttribute("aria-label") || "").trim() || text(a);
@@ -192,7 +206,7 @@
       }).map(function (i) { return i.src; });
 
       var prev = data[id] || {};
-      var body = fbMessage(card);
+      var body = fbMessage(card).replace(/\s*(적게 보기|See less)\s*$/, "");
       data[id] = {
         id: id, site: "facebook",
         author: text(card.querySelector('h3 a, h4 a, strong span, h2 strong')) || prev.author || "",
@@ -221,7 +235,23 @@
     });
   }
 
+  var packed = false;
+  async function packFbImgs() {
+    var list = Object.keys(data).map(function (k) { return data[k]; })
+      .filter(function (d) { return (d.imgs || []).length; });
+    var total = list.reduce(function (n, d) { return n + Math.min(d.imgs.length, 6); }, 0), done = 0;
+    for (var i = 0; i < list.length; i++) {
+      var d = list[i], out = [];
+      for (var k = 0; k < d.imgs.length && k < 6; k++) {     // 한 글에 여섯 장까지
+        msg.textContent = "사진을 담는 중… " + (++done) + "/" + total;
+        out.push(await igPack(d.imgs[k]));
+      }
+      d.imgs = out;
+    }
+  }
+
   function save() {
+    if (SITE === "facebook" && !packed) { packed = true; packFbImgs().then(save, save); return; }
     var arr = Object.keys(data).map(function (k) { return data[k]; })
       .filter(function (d) { return (d.text || "").length > 5 || (d.imgs || []).length; });
     var blob = new Blob([JSON.stringify(arr, null, 1)], { type: "application/json" });
@@ -232,6 +262,14 @@
     msg.innerHTML = "✅ <b>" + arr.length + "건</b> 수집 완료!" + "<br>파일이 내려받아졌습니다." + "<br><span style='color:#c9a24b'>게시글 가져오기</span> 화면에서" + "<br>그 파일을 올려주세요.";
     window.__utkData = arr;
     setTimeout(function () { box.remove(); window.__utkCollector = false; }, 20000);
+  }
+
+  //   (게시글 가져오기 화면의 그룹 링크가 마지막으로 가져온 날짜를 붙여 줍니다)
+  var SINCE = (location.hash.match(/utk-since=(\d{4}-\d{2}-\d{2})/) || [])[1] || "";
+  function oldestTime() {
+    var o = "";
+    Object.keys(data).forEach(function (k) { var t = data[k].time || ""; if (/^20\d\d-/.test(t) && (!o || t < o)) o = t; });
+    return o;
   }
 
   var idle = 0, lastCount = 0, lastY = -1;
@@ -247,10 +285,15 @@
     if (n === lastCount && Math.abs(scrollY - lastY) < 30) idle++; else idle = 0;
     lastCount = n; lastY = scrollY;
     if (idle > MAXIDLE) { save(); return; }   // 더 이상 새 글이 없으면 종료
+    if (SITE === "facebook" && SINCE && oldestTime() && oldestTime() < SINCE) {   // 지난번 가져온 날까지 왔으면 종료
+      (SITE === "band" ? harvestBand : harvestFb)();
+      save(); return;
+    }
     setTimeout(step, STEP);
   }
   msg.textContent = (SITE === "band" ? "네이버 밴드"
-    : SITE === "instagram" ? "인스타그램" : "페이스북") + " 수집을 시작합니다…";
+    : SITE === "instagram" ? "인스타그램" : "페이스북") + " 수집을 시작합니다…" +
+    (SITE === "facebook" && SINCE ? " (" + SINCE + " 이후 새 글만)" : "");
   if (SITE === "instagram") igRun();          // 글 하나하나를 열어 읽습니다
   else setTimeout(step, 800);
 })();
